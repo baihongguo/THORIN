@@ -7,20 +7,31 @@
 #                                      <k_groups.group> <threads> <outdir>
 set -euo pipefail
 B=$1; I=$2; H=$3; M=$4; R=$5; ONE=$6; KG=$7; T=$8; O=$9
+for f in "$B" "$I" "$H" "$M" "$ONE" "$KG"; do
+  [ -s "$f" ] || { echo "Missing or empty input: $f"; exit 1; }
+done
 mkdir -p "$O"
 TIMER=""; [ -x /usr/bin/time ] && TIMER="/usr/bin/time -v"
 
-$TIMER "$B" --input "$I" --hole "$H" --map "$M" --region "$R" --group "$ONE" -T "$T" \
-  --ibd "$O/one.ibd" --ibd-groups "$O/one.groups.ibd" > "$O/one.log" 2> "$O/one.time"
+run() {  # run <name> <thorin arguments...>: stop with THORIN's last lines if it fails
+  local name=$1; shift
+  if ! $TIMER "$B" "$@" > "$O/$name.log" 2> "$O/$name.time"; then
+    echo "THORIN failed in the $name run. Last lines of its log and stderr:"
+    tail -n 15 "$O/$name.log"; tail -n 15 "$O/$name.time"
+    exit 1
+  fi
+}
+
+run one --input "$I" --hole "$H" --map "$M" --region "$R" --group "$ONE" -T "$T" \
+  --ibd "$O/one.ibd" --ibd-groups "$O/one.groups.ibd"
 if diff <(tail -n +2 "$O/one.ibd" | cut -f1-6) <(tail -n +2 "$O/one.groups.ibd" | cut -f1-6) > "$O/one.diff"; then
   echo "PASS: --ibd-groups equals --ibd on one-group targets ($(tail -n +2 "$O/one.ibd" | wc -l) segments)"
 else
   echo "CHECK: $(grep -c '^[<>]' "$O/one.diff") differing lines of $(tail -n +2 "$O/one.ibd" | wc -l), see $O/one.diff"
 fi
 
-$TIMER "$B" --input "$I" --hole "$H" --map "$M" --region "$R" --group "$KG" -T "$T" \
-  --ibd-groups "$O/k.groups.ibd" > "$O/k.log" 2> "$O/k.time"
+run k --input "$I" --hole "$H" --map "$M" --region "$R" --group "$KG" -T "$T" --ibd-groups "$O/k.groups.ibd"
 echo "Several groups: segments by group and state (A = hap0 only, B = hap1 only, C = none, D = both)"
 tail -n +2 "$O/k.groups.ibd" | awk -F'\t' '{ n[$7 " " $4]++ } END { for (k in n) print k, n[k] }' | sort
 grep -hE 'Total running time' "$O/one.log" "$O/k.log" || true
-[ -n "$TIMER" ] && grep -hE 'Maximum resident' "$O/one.time" "$O/k.time" || true
+if [ -n "$TIMER" ]; then grep -hE 'Maximum resident' "$O/one.time" "$O/k.time" || true; fi
