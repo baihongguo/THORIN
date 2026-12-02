@@ -50,6 +50,7 @@ void thorin::declare_options() {
 	opt_output.add_options()
 			("output,O", bpo::value< string >(), "HMM sumation per group")
 			("ibd", bpo::value< string >(), "Output IBD segments")
+			("ibd-groups", bpo::value< string >(), "Output haplotype-specific IBD segments for each group separately (any number of groups)")
 			("scaffold", bpo::value< string >(), "Produces a IBD-based haplotype scaffold for inter-chromosomal phasing")
 			("log", bpo::value< string >(), "Log file");
 
@@ -70,7 +71,7 @@ void thorin::parse_command_line(vector < string > & args) {
 	vrb.title("THORIN - Target Haplotype ORigin INference");
 	vrb.bullet("Author        : Olivier DELANEAU & Robin HOFMEISTER & Théo CAVINATO, University of Lausanne");
 	vrb.bullet("Contact       : olivier.delaneau@gmail.com, robin.j.hofmeister@gmail.com, theo.cavinato@gmail.com");
-	vrb.bullet("Version       : 1.2.1");
+	vrb.bullet("Version       : 1.3.1 (fork: per-group IBD output)");
 	vrb.bullet("Run date      : " + tac.date());
 }
 
@@ -84,8 +85,8 @@ void thorin::check_options() {
 	if (!options.count("map"))
 		vrb.error("You must specify a genetic map file using --map");
 
-	if (!options.count("output"))
-		vrb.error("You must specify an output file with --output");
+	if (!options.count("output") && !options.count("ibd") && !options.count("ibd-groups") && !options.count("scaffold"))
+		vrb.error("You must specify at least one output: --output, --ibd, --ibd-groups or --scaffold");
 
 	if (!options.count("group"))
 		vrb.error("You must specify one input group file using --group");
@@ -109,10 +110,13 @@ void thorin::check_options() {
 void thorin::verbose_files() {
 	vrb.title("Files:");
 	vrb.bullet("Input VCF     : [" + options["input"].as < string > () + "]");
-	vrb.bullet("Hole VCF      : [" + options["hole"].as < string > () + "]");
+	if (options.count("hole")) vrb.bullet("Hole VCF      : [" + options["hole"].as < string > () + "]");
 	vrb.bullet("Grouping      : [" + options["group"].as < string > () + "]");
 	vrb.bullet("Genetic Map   : [" + options["map"].as < string > () + "]");
-	vrb.bullet("Output        : [" + options["output"].as < string > () + "]");
+	if (options.count("output")) vrb.bullet("Output        : [" + options["output"].as < string > () + "]");
+	if (options.count("ibd")) vrb.bullet("Output IBD    : [" + options["ibd"].as < string > () + "]");
+	if (options.count("ibd-groups")) vrb.bullet("IBD by group  : [" + options["ibd-groups"].as < string > () + "]");
+	if (options.count("scaffold")) vrb.bullet("Scaffold      : [" + options["scaffold"].as < string > () + "]");
 	if (options.count("log")) vrb.bullet("Output LOG    : [" + options["log"].as < string > () + "]");
 }
 

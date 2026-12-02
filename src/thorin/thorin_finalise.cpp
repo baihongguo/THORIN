@@ -27,13 +27,15 @@ void thorin::write_files_and_finalise() {
 	//step0: multi-threading
 	if (options["thread"].as < int > () > 1) pthread_mutex_destroy(&mutex_workers);
 
-	//step1: writing basic output
-	std::string output_probs = options["output"].as <string> ();
-	if ((output_probs.size() > 3 && output_probs.substr(output_probs.size()-3) == "bcf") | (output_probs.size() > 6 && output_probs.substr(output_probs.size()-6) == "vcf.gz")) H.writeCopyingProbabilitiesBCF(options["output"].as <string> (), V);
-	
-	else H.writeCopyingProbabilities(options["output"].as < string > (), V);
+	//step1: writing basic output (optional now: it is the largest output, and later steps only read the IBD files)
+	if (options.count("output")) {
+		std::string output_probs = options["output"].as <string> ();
+		if ((output_probs.size() > 3 && output_probs.substr(output_probs.size()-3) == "bcf") | (output_probs.size() > 6 && output_probs.substr(output_probs.size()-6) == "vcf.gz")) H.writeCopyingProbabilitiesBCF(options["output"].as <string> (), V);
+		else H.writeCopyingProbabilities(options["output"].as < string > (), V);
+	}
 
 	if (options.count("ibd")) H.computeIbdProbabilities(options["ibd"].as <string> (), V, options["scaffold-cM"].as <float>(), options["smooth"].as <float>());
+	if (options.count("ibd-groups")) H.computeGroupwiseIbd(options["ibd-groups"].as <string> (), V, options["smooth"].as <float>());
 		// 2. output vcf
 	if (options.count("scaffold")){
 		if (!options.count("ibd")) H.computeIbdProbabilities(V);

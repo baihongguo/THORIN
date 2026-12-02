@@ -70,9 +70,11 @@ void haplotype_set::readGrouping(string ifile) {
 
 	hasHole = (IDs_map.size()*2 != n_hap);
 	copyingProbabilities = vector < vector < float > > (2*targetIDXs.size());
+	// Entries are indexed ngroups*site + group (haploid_hmm::backward), so ngroups*n_site floats per target haplotype
+	// are enough; the previous size, twice that, doubled peak memory.
 	for (int t =0 ; t < targetIDXs.size() ; t ++) {
-		copyingProbabilities[2*t+0] = vector < float > ((hasHole + sourceIDXs[t].size())*n_site*2, 0.0);
-		copyingProbabilities[2*t+1] = vector < float > ((hasHole + sourceIDXs[t].size())*n_site*2, 0.0);
+		copyingProbabilities[2*t+0] = vector < float > ((hasHole + sourceIDXs[t].size())*n_site, 0.0);
+		copyingProbabilities[2*t+1] = vector < float > ((hasHole + sourceIDXs[t].size())*n_site, 0.0);
 	}
 }
 
@@ -464,6 +466,98 @@ void haplotype_set::computeIbdProbabilities(string ofile, variant_map & V, float
 				for(int sub_l = segments[i].start_idx; sub_l < segments[i].end_idx; sub_l++) {
 					parentalPhase[t][sub_l] = segments[i].ibd_status;
 				}
+			}
+		}
+	}
+	fd.close();
+}
+
+// Haplotype-specific IBD segments for each group separately, for any number of groups.
+// For group g at site l, H0 and H1 are the posterior probabilities that hap0 and hap1 copy from g
+// (the HMM sums the posteriors of the group's haplotypes, so they are comparable across groups).
+// States: A = only hap0 shares with g, B = only hap1 shares with g, C = neither, D = both.
+// With a single group named G1 these are exactly the labels of --ibd, since the hole then holds 1-H.
+// Segment boundaries and smoothing follow computeIbdProbabilities.
+void haplotype_set::computeGroupwiseIbd(string ofile, variant_map & V, float smooth_threshold){
+	vrb.bullet("Finding IBD segments for each group separately and writing in [" + ofile + "]");
+	output_file fd (ofile);
+	fd << "CHR\tstart\tend\tProb\tlength_CM\ttarget\tgroup" << endl;
+	std::string chr = V.vec_pos[0]->chr;
+	char P_letter[] = {'A','B','C','D'};
+
+	for (int t = 0 ; t < sourceIDXs.size() ; t ++) {
+		int ngroups = sourceIDXs[t].size() + hasHole;
+		for (int g = 0 ; g < sourceIDXs[t].size() ; g ++) {
+			vector<IbdSegment> segments;
+			int ibd_status = -1;
+			double last_cm_pos = V.vec_pos[0]->cm;
+			int last_bp_pos = V.vec_pos[0]->bp;
+			int bp_pos_before = last_bp_pos;
+			int last_l = 0;
+
+			for (int l = 0 ; l < n_site ; l ++) {
+				double cm_pos = V.vec_pos[l]->cm;
+				int bp_pos = V.vec_pos[l]->bp;
+				float H0 = copyingProbabilities[2*t+0][ngroups*l+g];
+				float H1 = copyingProbabilities[2*t+1][ngroups*l+g];
+				float Probs[] = {H0 * (1.0f - H1), (1.0f - H0) * H1, (1.0f - H0) * (1.0f - H1), H0 * H1};
+				int curr_ibd_status = 0;
+				float max_val = -1;
+				for (int i = 0; i < 4; i++) { if (max_val < Probs[i]) { max_val = Probs[i]; curr_ibd_status = i; } }
+
+				if (curr_ibd_status != ibd_status && ibd_status >= 0) {
+					IbdSegment seg;
+					seg.start_bp = last_bp_pos;
+					seg.end_bp = bp_pos_before;
+					seg.start_cm = last_cm_pos;
+					seg.end_cm = cm_pos;
+					seg.ibd_status = ibd_status;
+					seg.start_idx = last_l;
+					seg.end_idx = l;
+					seg.UPD = groupIDs[t][g];
+					segments.push_back(seg);
+					last_cm_pos = cm_pos;
+					last_bp_pos = bp_pos;
+					last_l = l;
+				}
+				ibd_status = curr_ibd_status;
+				bp_pos_before = bp_pos;
+			}
+
+			IbdSegment seg;
+			seg.start_bp = last_bp_pos;
+			seg.end_bp = V.vec_pos[V.size()-1]->bp;
+			seg.start_cm = last_cm_pos;
+			seg.end_cm = V.vec_pos[V.size()-1]->cm;
+			seg.ibd_status = ibd_status;
+			seg.start_idx = last_l;
+			seg.end_idx = n_site;
+			seg.UPD = groupIDs[t][g];
+			segments.push_back(seg);
+
+			if (smooth_threshold > 0 && segments.size() >= 3) {
+				bool changes_made = true;
+				while (changes_made) {
+					changes_made = false;
+					for (int i = 1; i < segments.size() - 1; i++) {
+						float seg_length = segments[i].end_cm - segments[i].start_cm;
+						if (seg_length < smooth_threshold && segments[i-1].ibd_status == segments[i+1].ibd_status) {
+							segments[i-1].end_bp = segments[i+1].end_bp;
+							segments[i-1].end_cm = segments[i+1].end_cm;
+							segments[i-1].end_idx = segments[i+1].end_idx;
+							segments.erase(segments.begin() + i, segments.begin() + i + 2);
+							changes_made = true;
+							break;
+						}
+					}
+				}
+			}
+
+			for (int i = 0; i < segments.size(); i++) {
+				float length = segments[i].end_cm - segments[i].start_cm;
+				fd << chr << "\t" << segments[i].start_bp << "\t" << segments[i].end_bp << "\t"
+				   << P_letter[segments[i].ibd_status] << "\t" << length << "\t"
+				   << IDs[targetIDXs[t]] << "\t" << segments[i].UPD << endl;
 			}
 		}
 	}
