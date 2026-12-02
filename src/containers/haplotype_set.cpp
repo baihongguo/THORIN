@@ -500,7 +500,19 @@ void haplotype_set::computeGroupwiseIbd(string ofile, variant_map & V, float smo
 				int bp_pos = V.vec_pos[l]->bp;
 				float H0 = copyingProbabilities[2*t+0][ngroups*l+g];
 				float H1 = copyingProbabilities[2*t+1][ngroups*l+g];
-				float Probs[] = {H0 * (1.0f - H1), (1.0f - H0) * H1, (1.0f - H0) * (1.0f - H1), H0 * H1};
+				// Copying from anyone else: the stored probabilities of the other groups and the hole, summed.
+				// With one group this is the hole's probability itself, so the arithmetic below is the same
+				// as computeIbdProbabilities and the segments are identical.
+				float H0o = 0.0f, H1o = 0.0f;
+				for (int o = 0 ; o < ngroups ; o ++) if (o != g) {
+					H0o += copyingProbabilities[2*t+0][ngroups*l+o];
+					H1o += copyingProbabilities[2*t+1][ngroups*l+o];
+				}
+				float PA = H0 * H1o, PB = H1 * H0o, PC = H0o * H1o, PD = H0 * H1;
+				float P_sum = PA + PB + PC + PD;
+				if (P_sum > 0) { PA = PA/P_sum; PB = PB/P_sum; PC = PC/P_sum; PD = PD/P_sum; }
+				else { PA = 0; PB = 0; PC = 1; PD = 0; }	// nothing to copy from (no hole and an empty group)
+				float Probs[] = {PA, PB, PC, PD};
 				int curr_ibd_status = 0;
 				float max_val = -1;
 				for (int i = 0; i < 4; i++) { if (max_val < Probs[i]) { max_val = Probs[i]; curr_ibd_status = i; } }
