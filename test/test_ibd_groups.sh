@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression and smoke test for --ibd-groups.
-#  1. One group per target, named G1: --ibd-groups must give the same segments as --ibd (first six columns).
-#     Rare differences can come from exact ties, since --ibd uses the hole's probability and --ibd-groups uses 1 - H.
+#  1. One group per target, named G1: --ibd-groups must give exactly the segments of --ibd (first six columns),
+#     since both use the same arithmetic in that case.
 #  2. Several groups per target: --ibd-groups runs without --output and reports segments by group and state.
 # Usage: bash test/test_ibd_groups.sh <thorin> <input.bcf> <hole.bcf> <map.gmap.gz> <region> <one_group.group> \
 #                                      <k_groups.group> <threads> <outdir>

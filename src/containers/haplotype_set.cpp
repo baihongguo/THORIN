@@ -476,7 +476,7 @@ void haplotype_set::computeIbdProbabilities(string ofile, variant_map & V, float
 // For group g at site l, H0 and H1 are the posterior probabilities that hap0 and hap1 copy from g
 // (the HMM sums the posteriors of the group's haplotypes, so they are comparable across groups).
 // States: A = only hap0 shares with g, B = only hap1 shares with g, C = neither, D = both.
-// With a single group named G1 these are exactly the labels of --ibd, since the hole then holds 1-H.
+// With a single group named G1 the arithmetic is that of --ibd, so the segments are identical.
 // Segment boundaries and smoothing follow computeIbdProbabilities.
 void haplotype_set::computeGroupwiseIbd(string ofile, variant_map & V, float smooth_threshold){
 	vrb.bullet("Finding IBD segments for each group separately and writing in [" + ofile + "]");
