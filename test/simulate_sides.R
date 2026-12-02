@@ -84,9 +84,11 @@ X[, len := ifelse(long, runif(.N, 4, 60), ifelse(runif(.N) < 0.3, runif(.N, 0.5,
 fwrite(X[len > 0, .(CHR = 'chrX', start = 10e6, end = 10e6 + round(len * 1e6), Prob = 'D', length_CM = len, target, group)],
        file.path(out, 'chrX.groups.ibd'), sep = '\t')
 
-# mtDNA variant sharing: identical for many maternal relatives, rarely for paternal ones
+# mtDNA variant sharing: identical for many maternal relatives and close to 1 for the rest (a new mutation, or a lost
+# heteroplasmy); paternal relatives share what their haplogroups share, rarely all of it
 pm <- c(`2` = 0.86, `3` = 0.55, `4` = 0.22)
-M[, mtdna := ifelse(side == 'maternal' & runif(.N) < pm[as.character(deg)], 1, ifelse(runif(.N) < 0.01, 1, runif(.N, 0.6, 0.95)))]
+M[, mtdna := ifelse(side == 'maternal', ifelse(runif(.N) < pm[as.character(deg)], 1, runif(.N, 0.85, 0.99)),
+                    ifelse(runif(.N) < 0.01, 1, ifelse(runif(.N) < 0.15, runif(.N, 0.6, 0.98), runif(.N, 0, 0.6))))]
 fwrite(M[, .(target, relative, mtdna)], file.path(out, 'mtdna.tsv'), sep = '\t')
 cat('simulated', NT, 'targets\n')
 

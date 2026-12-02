@@ -13,7 +13,10 @@
 #           different haplotypes is compared with its expectation for opposite sides, within strata of that expectation.
 #           Phasing switch errors do not create such overlap: a switch swaps both haplotypes at once.
 #  chrX     In men, a group that shares a long X segment (state D in a per-group chrX run) is on the mother's side.
-#  mtDNA    A group with a member whose mtDNA matches the target's is likely on the mother's side.
+#  mtDNA    The group's best mtDNA variant-sharing score with the target (homoplasmic calls, from mtdna_pairs.R), in bins.
+#           An identical or nearly identical mtDNA points to the mother's side.
+#  chrX and mtDNA are scored as P(observation | maternal, closest degree of the group) against P(observation | paternal),
+#  pooled over degrees, as the group's relatives on the father's side share neither.
 #
 # Model: every assignment of the k groups to the two sides (2^k) is scored with a prior on all groups sharing one side,
 # each group's chrX and mtDNA log-likelihood ratio (maternal against paternal) and each pair's overlap log-likelihood
@@ -31,9 +34,10 @@
 #  --ibd      THORIN --ibd-groups output for the autosomes: comma-separated files or quoted glob patterns
 #  --map      genetic map path with %s for the CHR value of the IBD files, e.g. maps/%s.b38.gmap.gz (pos, chr, cM)
 #  --pairs    target, relative, degree (2nd, 3rd or 4th), tab-separated with a header
-#  --chrx     optional: THORIN --ibd-groups output on chrX for male targets; needs --sex (id, sex; Male/Female or 1/2)
-#  --mtdna    optional: table with target, relative and mtdna (variant sharing, 1 = identical) columns
-#  --truth    optional: target, relative, side (maternal or paternal), tab-separated with a header
+#  --chrx     optional: THORIN --ibd-groups output on chrX for male targets; needs --sex (id, sex; Male/Female, XY/XX or 1/2)
+#  --mtdna    optional: target, relative and mtdna (variant sharing, 1 = identical) columns, e.g. from mtdna_pairs.R;
+#             --mt-col names another score column, --mt-bins sets the bins (upper edges, default 0.5,0.9,1: the last bin is 1)
+#  --truth    optional: target, relative, side (maternal/paternal or mother/father; other values are ignored), with a header
 #  --out      output prefix
 # Outputs
 #  <out>.merged.group   at most two groups per target for THORIN --scaffold; G1 is the side holding the closest group
@@ -42,12 +46,14 @@
 suppressPackageStartupMessages(library(data.table))
 
 # ---------------------------------------------------------------- options
-opt <- list(min_seg = 3, min_post = 0.9, x_long = 3.4, mt_ident = 0.999, kmax = 12, uncertain2 = 'keep',
+opt <- list(min_seg = 3, min_post = 0.9, x_long = 3.4, mt_bins = '0.5,0.9,1', mt_col = 'mtdna', kmax = 12, uncertain2 = 'keep',
             par1_end = 2781479, par2_start = 155701383)
 a <- commandArgs(trailingOnly = TRUE)
 if (length(a) %% 2) stop('arguments come in --name value pairs')
 for (i in seq_len(length(a) / 2)) opt[[gsub('-', '_', sub('^--', '', a[2 * i - 1]))]] <- a[2 * i]
-for (v in c('min_seg', 'min_post', 'x_long', 'mt_ident', 'kmax', 'par1_end', 'par2_start')) opt[[v]] <- as.numeric(opt[[v]])
+for (v in c('min_seg', 'min_post', 'x_long', 'kmax', 'par1_end', 'par2_start')) opt[[v]] <- as.numeric(opt[[v]])
+mt_breaks <- as.numeric(strsplit(opt$mt_bins, ',', fixed = TRUE)[[1]])
+mt_labels <- c(sprintf('[%g,%g)', c(0, mt_breaks[-length(mt_breaks)]), mt_breaks), sprintf('>=%g', mt_breaks[length(mt_breaks)]))
 miss <- setdiff(c('groups', 'ibd', 'map', 'pairs', 'out'), names(opt))
 if (length(miss)) stop('missing arguments: ', paste(miss, collapse = ', '))
 if (!is.null(opt$chrx) && is.null(opt$sex)) stop('--chrx needs --sex')
@@ -57,6 +63,7 @@ mask <- function(n) ifelse(n > 0 & n < 20, '<20', format(n, big.mark = ',', scie
 pct <- function(x) if (length(x) < 20) 'not shown (n<20)' else sprintf('%.1f%%', 100 * mean(x))
 jeff <- function(k, n, nb = 2) (k + 0.5) / (n + 0.5 * nb)
 zero_na <- function(D, cols) for (v in cols) { set(D, j = v, value = as.numeric(D[[v]])); set(D, which(is.na(D[[v]])), v, 0) }
+auc <- function(s, y) { r <- rank(s); n1 <- sum(y); n0 <- sum(!y); (sum(r[y]) - n1 * (n1 + 1) / 2) / (n1 * n0) }
 
 # ---------------------------------------------------------------- groups, degrees, truth
 tok <- strsplit(readLines(opt$groups), '\t', fixed = TRUE)
@@ -77,7 +84,8 @@ G <- merge(G, M[, .(deg = if (all(is.na(deg))) 4L else min(deg, na.rm = TRUE)), 
 if (!is.null(opt$truth)) {
   tr <- fread(opt$truth, colClasses = 'character')
   setnames(tr, 1:3, c('target', 'relative', 'side'))
-  gs <- merge(M[, .(target, group, relative)], tr[side %in% c('maternal', 'paternal')], by = c('target', 'relative'))
+  tr[, side := unname(c(maternal = 'maternal', mother = 'maternal', paternal = 'paternal', father = 'paternal')[tolower(side)])]
+  gs <- merge(M[, .(target, group, relative)], tr[!is.na(side)], by = c('target', 'relative'))
   G <- merge(G, gs[, .(side = if (uniqueN(side) == 1) side[1] else NA_character_), by = .(target, group)],
              by = c('target', 'group'), all.x = TRUE)
 } else G[, side := NA_character_]
@@ -118,7 +126,7 @@ O <- if (nrow(O)) O[, .(diff = sum(diff), same = sum(same)), by = .(target, g, h
 G <- merge(G, S, by = c('target', 'group'), all.x = TRUE)
 G[is.na(cm), cm := 0]
 setorder(G, target, gi)
-say('IBD files: %d; map length %.0f cM; segments of at least %g cM on one haplotype', length(files), L, opt$min_seg)
+say('Autosome IBD files: %d; map length %.0f cM; segments of at least %g cM on one haplotype', length(shared), L, opt$min_seg)
 
 P <- G[k >= 2, {
   cb <- combn(group, 2)
@@ -157,46 +165,73 @@ zero_na(P, c('k_same', 'k_opp', 'n_same', 'n_opp', 'o_same', 'o_opp', 'oN_same',
 P[, llr_opp := log(jeff(k_opp - o_opp, n_opp - oN_opp, NB)) - log(jeff(k_same - o_same, n_same - oN_same, NB))]
 P[stratum == 0, llr_opp := 0]
 
-side_llr <- function(D, name) {   # D: target, group, deg, obs (logical), side, train; LLR maternal against paternal
-  if (is.null(model[[name]])) {
-    model[[name]] <<- list(mat = D[train == TRUE & side == 'maternal', .(km = sum(obs), nm = .N), by = deg],
-                           pat = D[train == TRUE & side == 'paternal', .(kp = sum(obs), np = .N)])
-  }
+side_llr <- function(D, name, K) {   # D: target, group, deg, bin (1..K), side, train. Log-likelihood ratio maternal against
+  # paternal: P(bin | maternal, closest degree) against P(bin | paternal), pooled over degrees; Jeffreys prior; each benchmark
+  # target is scored with counts that leave it out
+  if (is.null(model[[name]]))
+    model[[name]] <<- list(K = K, mat = D[train == TRUE & side == 'maternal', .(km = .N), by = .(deg, bin)],
+                           pat = D[train == TRUE & side == 'paternal', .(kp = .N), by = bin])
   m <- model[[name]]
-  pat <- if (nrow(m$pat)) m$pat else data.table(kp = 0, np = 0)
-  D <- merge(D, m$mat, by = 'deg', all.x = TRUE)
-  D[, `:=`(kp = pat$kp, np = pat$np)]
-  om <- D[train == TRUE & side == 'maternal', .(okm = sum(obs), onm = .N), by = .(target, deg)]
-  op <- D[train == TRUE & side == 'paternal', .(okp = sum(obs), onp = .N), by = target]
-  D <- merge(D, om, by = c('target', 'deg'), all.x = TRUE)
-  D <- merge(D, op, by = 'target', all.x = TRUE)
+  om <- D[train == TRUE & side == 'maternal']; op <- D[train == TRUE & side == 'paternal']
+  D <- merge(D, m$mat, by = c('deg', 'bin'), all.x = TRUE)
+  D <- merge(D, m$mat[, .(nm = sum(km)), by = deg], by = 'deg', all.x = TRUE)
+  D <- merge(D, m$pat, by = 'bin', all.x = TRUE)
+  D[, np := sum(m$pat$kp)]
+  D <- merge(D, om[, .(okm = .N), by = .(target, deg, bin)], by = c('target', 'deg', 'bin'), all.x = TRUE)
+  D <- merge(D, om[, .(onm = .N), by = .(target, deg)], by = c('target', 'deg'), all.x = TRUE)
+  D <- merge(D, op[, .(okp = .N), by = .(target, bin)], by = c('target', 'bin'), all.x = TRUE)
+  D <- merge(D, op[, .(onp = .N), by = target], by = 'target', all.x = TRUE)
   zero_na(D, c('km', 'nm', 'kp', 'np', 'okm', 'onm', 'okp', 'onp'))
-  D[, pm := jeff(km - okm, nm - onm)]
-  D[, pp := jeff(kp - okp, np - onp)]
-  D[, llr := ifelse(obs, log(pm) - log(pp), log(1 - pm) - log(1 - pp))]
+  D[, llr := log(jeff(km - okm, nm - onm, K)) - log(jeff(kp - okp, np - onp, K))]
   D[, .(target, group, llr)]
 }
-G[, `:=`(llr_x = 0, llr_mt = 0)]
+show_fit <- function(name, title, labels) {   # the fitted P(bin | side) behind side_llr
+  m <- model[[name]]; K <- m$K
+  row <- function(lab, b, k) {
+    x <- tabulate(rep(b, k), K)
+    p <- if (sum(x) >= 20) paste(sprintf('%7.3f', jeff(x, sum(x), K)), collapse = ' ') else '  (n<20)'
+    say('    %-26s %10s  %s', lab, mask(sum(x)), p)
+  }
+  say('  %s: P(observation | side); columns: %s', title, paste(labels, collapse = ' | '))
+  for (d in sort(unique(m$mat$deg))) row(sprintf('maternal, degree %d', d), m$mat[deg == d, bin], m$mat[deg == d, km])
+  row('paternal, all degrees', m$pat$bin, m$pat$kp)
+}
+G[, `:=`(llr_x = 0, llr_mt = 0, has_x = FALSE, has_mt = FALSE)]
 if (!is.null(opt$chrx)) {
   sx <- fread(opt$sex, colClasses = 'character')
-  men <- sx[[1]][sx[[2]] %in% c('Male', 'male', 'M', '1')]
+  men <- sx[[1]][sx[[2]] %in% c('Male', 'male', 'M', 'XY', '1')]
   xa <- fread(opt$chrx, colClasses = list(character = c('CHR', 'target', 'group')))
   xl <- xa[Prob == 'D' & start > opt$par1_end & end < opt$par2_start, .(xmax = max(length_CM)), by = .(target, group)]
   X <- G[target %in% men & target %in% xa$target, .(target, group, deg, side, train)]
   X <- merge(X, xl, by = c('target', 'group'), all.x = TRUE)
-  X[, obs := !is.na(xmax) & xmax >= opt$x_long]
-  G <- merge(G, side_llr(X, 'chrx')[, .(target, group, lx = llr)], by = c('target', 'group'), all.x = TRUE)
-  G[!is.na(lx), llr_x := lx][, lx := NULL]
+  X[, bin := 1L + as.integer(!is.na(xmax) & xmax >= opt$x_long)]
+  G <- merge(G, side_llr(X, 'chrx', 2L)[, .(target, group, lx = llr)], by = c('target', 'group'), all.x = TRUE)
+  G[!is.na(lx), `:=`(llr_x = lx, has_x = TRUE)][, lx := NULL]
 }
 if (!is.null(opt$mtdna)) {
   mt <- fread(opt$mtdna, colClasses = list(character = c('target', 'relative')))
-  mg <- merge(M[, .(target, group, relative)], mt[, .(target, relative, mvs = as.numeric(mtdna))], by = c('target', 'relative'))
-  mg <- mg[, .(obs = any(mvs >= opt$mt_ident, na.rm = TRUE)), by = .(target, group)]
-  Dm <- merge(G[, .(target, group, deg, side, train)], mg, by = c('target', 'group'))
-  G <- merge(G, side_llr(Dm, 'mtdna')[, .(target, group, lm = llr)], by = c('target', 'group'), all.x = TRUE)
-  G[!is.na(lm), llr_mt := lm][, lm := NULL]
+  if (!(opt$mt_col %in% names(mt))) stop('--mtdna has no column ', opt$mt_col)
+  mg <- merge(M[, .(target, group, relative, deg)], mt[, .(target, relative, mvs = as.numeric(get(opt$mt_col)))],
+              by = c('target', 'relative'))
+  # best score in the group, and the closest degree among the relatives with a score
+  mg <- mg[!is.na(mvs), .(mvs = max(mvs), deg = if (all(is.na(deg))) 4L else min(deg, na.rm = TRUE)), by = .(target, group)]
+  mg[, bin := findInterval(mvs, mt_breaks) + 1L]
+  Dm <- merge(G[, .(target, group, side, train)], mg[, .(target, group, deg, bin)], by = c('target', 'group'))
+  G <- merge(G, side_llr(Dm, 'mtdna', length(mt_breaks) + 1L)[, .(target, group, lm = llr)], by = c('target', 'group'), all.x = TRUE)
+  G[!is.na(lm), `:=`(llr_mt = lm, has_mt = TRUE)][, lm := NULL]
 }
 G[, llr_side := llr_x + llr_mt]
+if (!is.null(model$chrx) || !is.null(model$mtdna)) {
+  say('Side evidence per group, from benchmark groups with a known side%s:', if (is.null(opt$model_in)) '' else ' (model read from file)')
+  if (!is.null(model$chrx)) show_fit('chrx', 'chrX (men)', c('no long D segment', sprintf('D segment >= %g cM', opt$x_long)))
+  if (!is.null(model$mtdna)) show_fit('mtdna', 'mtDNA, best score in the group', mt_labels)
+  gb <- G[train == TRUE]
+  if (nrow(gb) && uniqueN(gb$side) == 2) {
+    a1 <- function(D, s) if (nrow(D) >= 20 && uniqueN(D$side) == 2) sprintf('%.3f (%s groups)', auc(D[[s]], D$side == 'maternal'), mask(nrow(D))) else 'n/a'
+    say('  AUC maternal against paternal, each target left out: chrX %s; mtDNA %s; together, all groups %s',
+        a1(gb[has_x == TRUE], 'llr_x'), a1(gb[has_mt == TRUE], 'llr_mt'), a1(gb, 'llr_side'))
+  }
+}
 setorder(G, target, gi)
 if (!is.null(opt$model_out)) saveRDS(model, opt$model_out)
 
@@ -279,7 +314,7 @@ sides <- R[, .(k = .N, decision = decision[1], post = post[1],
                dropped = paste(group[is.na(side_block)], collapse = ','), llr_G1_maternal = llr_A[1]), by = target]
 sides[, p_G1_maternal := plogis(llr_G1_maternal)]
 fwrite(sides, paste0(opt$out, '.sides.tsv'), sep = '\t')
-fwrite(G[, .(target, group, gi, k, deg, cm, llr_x, llr_mt, llr_side, side_block, p_maternal, truth = side)],
+fwrite(G[, .(target, group, gi, k, deg, cm, has_x, llr_x, has_mt, llr_mt, llr_side, side_block, p_maternal, truth = side)],
        paste0(opt$out, '.groups.tsv'), sep = '\t')
 fwrite(P[, .(target, g, h, cm_g, cm_h, E, diff, same, stratum, bin, llr_opp, truth_same)], paste0(opt$out, '.pairs.tsv'), sep = '\t')
 
@@ -289,7 +324,6 @@ say('Targets whose scaffold changes: %s (groups merged, or groups dropped)',
 
 # ---------------------------------------------------------------- accuracy on benchmark targets (left out)
 Bn <- rbindlist(bench)
-auc <- function(s, y) { r <- rank(s); n1 <- sum(y); n0 <- sum(!y); (sum(r[y]) - n1 * (n1 + 1) / 2) / (n1 * n0) }
 if (nrow(Bn)) {
   b2 <- Bn[k == 2]
   if (nrow(b2) && length(unique(b2$truth_allsame)) == 2) {
