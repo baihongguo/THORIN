@@ -34,7 +34,8 @@
 #  --ibd      THORIN --ibd-groups output for the autosomes: comma-separated files or quoted glob patterns
 #  --map      genetic map path with %s for the CHR value of the IBD files, e.g. maps/%s.b38.gmap.gz (pos, chr, cM)
 #  --pairs    target, relative, degree (2nd, 3rd or 4th), tab-separated with a header
-#  --chrx     optional: THORIN --ibd-groups output on chrX for male targets; needs --sex (id, sex; Male/Female, XY/XX or 1/2)
+#  --chrx     optional: THORIN --ibd-groups output on chrX for male targets; needs --sex: id first, then sex (Male/Female,
+#             XY/XX or 1/2) in a column named sex (e.g. ID FID MID sex), or in the second column if none is named sex
 #  --mtdna    optional: target, relative and mtdna (variant sharing, 1 = identical) columns, e.g. from mtdna_pairs.R;
 #             --mt-col names another score column, --mt-bins sets the bins (upper edges, default 0.5,0.9,1: the last bin is 1)
 #  --truth    optional: target, relative, side (maternal/paternal or mother/father; other values are ignored), with a header
@@ -199,10 +200,15 @@ show_fit <- function(name, title, labels) {   # the fitted P(bin | side) behind 
 G[, `:=`(llr_x = 0, llr_mt = 0, has_x = FALSE, has_mt = FALSE)]
 if (!is.null(opt$chrx)) {
   sx <- fread(opt$sex, colClasses = 'character')
-  men <- sx[[1]][sx[[2]] %in% c('Male', 'male', 'M', 'XY', '1')]
+  sc <- match('sex', tolower(names(sx)))
+  if (is.na(sc)) sc <- 2L
+  men <- sx[[1]][sx[[sc]] %in% c('Male', 'male', 'M', 'XY', '1')]
+  if (!length(men)) stop('--sex: no men in column ', names(sx)[sc], ' (men are Male, M, XY or 1)')
   xa <- fread(opt$chrx, colClasses = list(character = c('CHR', 'target', 'group')))
   xl <- xa[Prob == 'D' & start > opt$par1_end & end < opt$par2_start, .(xmax = max(length_CM)), by = .(target, group)]
   X <- G[target %in% men & target %in% xa$target, .(target, group, deg, side, train)]
+  if (!nrow(X)) stop('--chrx: no male target has chrX segments; was the chrX run given the male targets?')
+  say('chrX: %s men in --sex; %s male targets with chrX segments', mask(length(men)), mask(uniqueN(X$target)))
   X <- merge(X, xl, by = c('target', 'group'), all.x = TRUE)
   X[, bin := 1L + as.integer(!is.na(xmax) & xmax >= opt$x_long)]
   G <- merge(G, side_llr(X, 'chrx', 2L)[, .(target, group, lx = llr)], by = c('target', 'group'), all.x = TRUE)

@@ -7,7 +7,8 @@
 #   ALLGROUPS  one line per target: target <tab> G1=id;id <tab> G2=id ..., closest group first (every target, one group or more)
 #   BCF        phased genotypes per chromosome (%s = chromosome), HOLE the unrelated panel, MAP the genetic maps
 #   PAIRS      target <tab> relative <tab> degree (2nd/3rd/4th), with a header (from the KING output)
-#   SEX        id <tab> sex (Male/Female, XY/XX or 1/2)
+#   SEX        id first, then sex (Male/Female, XY/XX or 1/2) in a column named sex (e.g. ID FID MID sex), or in the
+#              second column if the first line names no sex column
 #   MTCALLS    non-reference mtDNA calls: sample, pos, ref, alt, filter, gt, ft (see src/mtdna_pairs.R)
 #   TRUTH      target <tab> relative <tab> side (maternal/paternal or mother/father) for children with genotyped parents,
 #              with a header
@@ -46,7 +47,9 @@ awk -F'\t' '{ n = 0; for (i = 2; i <= NF; i++) if ($i != "") n++ } n >= 2' "$ALL
 for c in $(seq 1 22); do ibd_groups chr$c chr$c "$OUT/min2.group" "$OUT/chr$c.groups.ibd"; done
 
 # 2. chrX for every male target: a man's X is stored as two identical haplotypes, so a group that shares it is in state D.
-awk -F'\t' 'NR == FNR { if ($2 == "Male" || $2 == "XY" || $2 == "1") m[$1] = 1; next } ($1 in m)' "$SEX" "$ALLGROUPS" > "$OUT/men.group"
+awk -F'[\t ,]+' 'NR == FNR { if (FNR == 1) { sc = 0; for (i = 1; i <= NF; i++) if (tolower($i) == "sex") sc = i; if (sc) next; sc = 2 }
+  if ($sc == "Male" || $sc == "M" || $sc == "XY" || $sc == "1") m[$1] = 1; next } ($1 in m)' "$SEX" "$ALLGROUPS" > "$OUT/men.group"
+[ -s "$OUT/men.group" ] || { echo "no male targets: check the sex column of $SEX" >&2; exit 1; }
 ibd_groups chrX "$XREGION" "$OUT/men.group" "$OUT/chrX.men.groups.ibd"
 
 # 3. mtDNA variant sharing for every target-relative pair (homoplasmic calls).
