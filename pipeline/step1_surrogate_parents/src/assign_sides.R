@@ -22,7 +22,9 @@
 # each group's chrX and mtDNA log-likelihood ratio (maternal against paternal) and each pair's overlap log-likelihood
 # ratio (opposite against same side). The split with the highest posterior is used if its posterior reaches --min-post;
 # otherwise the group whose placement is least certain is dropped and the rest are scored again. A two-group target
-# with an uncertain split keeps both groups, as THORIN would (--uncertain2 keep), or only the closest (--uncertain2 drop).
+# with an uncertain split keeps only the closest group (--uncertain2 drop, the default) or both, as THORIN would
+# (--uncertain2 keep). Keeping both puts them on opposite haplotypes: if they are on one side, the scaffold is wrong
+# wherever the second group shares, whereas dropping it gives a smaller scaffold that is still right.
 #
 # Calibration: the log-likelihood ratios and the prior come from benchmark targets whose relatives' sides are known
 # from genotyped parents (--truth). Each benchmark target is scored with tables that leave it out, and the report gives
@@ -47,7 +49,7 @@
 suppressPackageStartupMessages(library(data.table))
 
 # ---------------------------------------------------------------- options
-opt <- list(min_seg = 3, min_post = 0.9, x_long = 3.4, mt_bins = '0.5,0.9,1', mt_col = 'mtdna', kmax = 12, uncertain2 = 'keep',
+opt <- list(min_seg = 3, min_post = 0.9, x_long = 3.4, mt_bins = '0.5,0.9,1', mt_col = 'mtdna', kmax = 12, uncertain2 = 'drop',
             par1_end = 2781479, par2_start = 155701383)
 a <- commandArgs(trailingOnly = TRUE)
 if (length(a) %% 2) stop('arguments come in --name value pairs')
@@ -60,7 +62,7 @@ if (length(miss)) stop('missing arguments: ', paste(miss, collapse = ', '))
 if (!is.null(opt$chrx) && is.null(opt$sex)) stop('--chrx needs --sex')
 report <- character()
 say <- function(...) { line <- sprintf(...); report <<- c(report, line); cat(line, '\n', sep = '') }
-mask <- function(n) ifelse(n > 0 & n < 20, '<20', format(n, big.mark = ',', scientific = FALSE))   # small-count rule
+mask <- function(n) ifelse(n > 0 & n < 20, '<20', format(n, big.mark = ',', scientific = FALSE, trim = TRUE))   # small-count rule
 pct <- function(x) if (length(x) < 20) 'not shown (n<20)' else sprintf('%.1f%%', 100 * mean(x))
 jeff <- function(k, n, nb = 2) (k + 0.5) / (n + 0.5 * nb)
 zero_na <- function(D, cols) for (v in cols) { set(D, j = v, value = as.numeric(D[[v]])); set(D, which(is.na(D[[v]])), v, 0) }
@@ -339,15 +341,20 @@ if (nrow(Bn)) {
     hi <- b2[p_allsame >= 0.95]; lo <- b2[p_allsame <= 0.05]
     say('  Scored 0.95 or more: %s, of which %s one side; 0.05 or less: %s, of which %s one side',
         mask(nrow(hi)), pct(hi$truth_allsame), mask(nrow(lo)), pct(lo$truth_allsame))
-    say('  Decisions: %s', paste(sprintf('%s %s (right %s)', names(table(b2$decision)), mask(as.integer(table(b2$decision))),
-                                         mask(as.integer(tapply(b2$kept_right, b2$decision, sum)))), collapse = '; '))
+    # one_group_left keeps only the closest group, which is right by construction; what matters is how many of those
+    # pairs were on one side, so that keeping both as opposite sides would have been wrong
+    dec <- b2[, .(n = .N, right = sum(kept_right), same = sum(truth_allsame)), keyby = decision]
+    say('  Decisions: %s', paste(dec[, ifelse(decision == 'one_group_left',
+                                              sprintf('%s %s (both groups on one side %s)', decision, mask(n), mask(same)),
+                                              sprintf('%s %s (right %s)', decision, mask(n), mask(right)))], collapse = '; '))
   }
   b3 <- Bn[k >= 3]
   if (nrow(b3)) {
     say('Three or more groups: %s benchmark targets, %s with all groups on one side', mask(nrow(b3)), mask(sum(b3$truth_allsame)))
     say('  Best split right with all groups: %s', pct(b3$map_right))
-    say('  After dropping uncertain groups: split right for %s; groups kept %.2f of %.2f on average',
-        pct(b3$kept_right), mean(b3$kept), mean(b3$k))
+    m <- b3[kept >= 2]   # a target left with one group is right by construction, so it is counted apart
+    say('  After dropping uncertain groups: split right for %s of the %s that keep two or more; %s left with one group; groups kept %.2f of %.2f on average',
+        pct(m$kept_right), mask(nrow(m)), mask(sum(b3$kept == 1)), mean(b3$kept), mean(b3$k))
   }
 }
 writeLines(report, paste0(opt$out, '.benchmark.txt'))
