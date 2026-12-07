@@ -28,6 +28,8 @@ In practice, we use THORIN to map IBD with surrogate parent groups and identify 
 
 Scripts for this step are in `pipeline/step2_interchromosomal_phasing/`.
 
+If you ran the side step before phasing ([Cluster relatives](https://rjhfmstr.github.io/THORIN/docs/tutorials/cluster_relatives.html#put-relative-groups-on-parental-sides-before-phasing)), `Relatives.group` already holds the merged groups: at most one group per parental side, each with all the relatives on that side. Nothing changes in this step.
+
 ---
 
 ## Pipeline

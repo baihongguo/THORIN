@@ -40,7 +40,9 @@
 #             XY/XX or 1/2) in a column named sex (e.g. ID FID MID sex), or in the second column if none is named sex
 #  --mtdna    optional: target, relative and mtdna (variant sharing, 1 = identical) columns, e.g. from mtdna_pairs.R;
 #             --mt-col names another score column, --mt-bins sets the bins (upper edges, default 0.5,0.9,1: the last bin is 1)
-#  --truth    optional: target, relative, side (maternal/paternal or mother/father; other values are ignored), with a header
+#  --truth    optional: target, relative, side (maternal/paternal or mother/father; other values are ignored), with a header;
+#             columns named target, relative and side are used wherever they are (as in
+#             benchmark/Relatives.allgroups.benchmark.side from grouping.R), otherwise the first three columns
 #  --out      output prefix
 # Outputs
 #  <out>.merged.group   at most two groups per target for THORIN --scaffold; G1 is the side holding the closest group
@@ -86,7 +88,8 @@ G <- merge(G, M[, .(deg = if (all(is.na(deg))) 4L else min(deg, na.rm = TRUE)), 
            by = c('target', 'group'))
 if (!is.null(opt$truth)) {
   tr <- fread(opt$truth, colClasses = 'character')
-  setnames(tr, 1:3, c('target', 'relative', 'side'))
+  if (all(c('target', 'relative', 'side') %in% names(tr))) tr <- tr[, .(target, relative, side)] else
+    setnames(tr, 1:3, c('target', 'relative', 'side'))
   tr[, side := unname(c(maternal = 'maternal', mother = 'maternal', paternal = 'paternal', father = 'paternal')[tolower(side)])]
   gs <- merge(M[, .(target, group, relative)], tr[!is.na(side)], by = c('target', 'relative'))
   G <- merge(G, gs[, .(side = if (uniqueN(side) == 1) side[1] else NA_character_), by = .(target, group)],

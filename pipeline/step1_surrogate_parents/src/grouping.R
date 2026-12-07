@@ -46,6 +46,14 @@ out_relatives=paste0(odir,'Relatives.group') # .group file can be used as input 
 out_sibs=paste0(odir,'Sibs.list') # # .list file lists all relatives of the specified degree for each target individuals. col1=target; col2=relative list; col3=target sex; col4= number of relatives
 out_relatives_males=paste0(odir,'Relatives.male_targets.group') # .group file can be used as input to map IBD using the THORIN software
 
+## 0.2 Inputs of the side step before phasing (step3_assign_sides.sh). With keep_all_groups=TRUE this script also writes
+## every relative group of each target, closest group first (Relatives.allgroups.group), the target-relative pairs with
+## their degree (Relatives.pairs.tsv) and the parental side of every relative of the benchmark children
+## (benchmark/Relatives.allgroups.benchmark.side). The files above are written as before.
+keep_all_groups=TRUE
+out_allgroups=paste0(odir,'Relatives.allgroups.group')
+out_pairs=paste0(odir,'Relatives.pairs.tsv')
+
 
 
 
@@ -191,6 +199,17 @@ print(paste0('Total number of individuals to consider for the clustering of rela
 x<-mclapply(samples, grouping_rel, mc.cores=N_CORE)
 OUT<-cbind(bind_rows(x))
 
+if (keep_all_groups){
+  x<-mclapply(samples, grouping_rel, keep_all_groups=TRUE, mc.cores=N_CORE)
+  ALL<-cbind(bind_rows(x))
+  ALL<-ALL[!is.na(ALL$target),]
+  write.table(ALL[,c('target','groups')], out_allgroups, quote=F, row.names=F, col.names=F, sep='\t') # target <tab> G1=id;id <tab> G2=id ...
+  print(table(groups_per_target=ALL$n_groups))
+  PAIRS<-rbind(data.frame(target=rel$ID1, relative=rel$ID2, degree=rel$InfType),
+               data.frame(target=rel$ID2, relative=rel$ID1, degree=rel$InfType))
+  write.table(PAIRS, out_pairs, quote=F, row.names=F, col.names=T, sep='\t')
+}
+
 
 
 
@@ -319,6 +338,22 @@ write.table(res2, paste0(odir,'Relatives.benchmark.side'), quote=F, col.names=T,
 
 rel<-rel[rel$V1 %in% res$target,]
 write.table(rel, paste0(odir,'Relatives.benchmark.group'), quote=F, col.names=F, row.names=F, sep='\t')
+
+
+# Side of every relative in every group of the benchmark children, for the side step (step3_assign_sides.sh). Unlike
+# Relatives.benchmark.side, groups are those of Relatives.allgroups.group, and a child is kept even when two of its
+# groups are on the same side: those children are what the side step learns from.
+if (keep_all_groups){
+  tok<-strsplit(readLines(out_allgroups), '\t', fixed=TRUE)
+  names(tok)<-sapply(tok, `[`, 1)
+  x<-mclapply(intersect(names(tok), ped$V1), function(t) get_side_k(t, tok[[t]][-1]), mc.cores=N_CORE)
+  SIDEK<-cbind(bind_rows(x))
+  if (nrow(SIDEK)==0) SIDEK<-data.frame(target=character(), relative=character(), group=character(), side=character())
+  SIDEK$target_sex<-sex$sex[match(SIDEK$target, sex$ID1)]
+  SIDEK$relative_sex<-sex$sex[match(SIDEK$relative, sex$ID1)]
+  SIDEK$degree<-d$InfType[match(paste0(SIDEK$target,'_',SIDEK$relative), d$id)]
+  write.table(SIDEK, paste0(odir,'Relatives.allgroups.benchmark.side'), quote=F, col.names=T, row.names=F, sep='\t')
+}
 
 
 

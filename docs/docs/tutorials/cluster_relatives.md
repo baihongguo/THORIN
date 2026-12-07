@@ -66,6 +66,11 @@ After this step, we should have data in folder `pipeline/step1\_surrogate\_paren
 - benchmark/Relatives.benchmark.group : Same file as `Relatives.group` restricted to individual having both close relative clusters and parental genomes.
 - benchmark/Relatives.benchmark.side : Assignment of close relative to parental side using the direct relatedness between the parent and the close relative. Format : target relative group side target_sex relative_sex degree
 
+`Relatives.group` keeps at most two groups per target: with three or more, it keeps only the closest relative. With `keep_all_groups=TRUE` in `grouping.R` (the default in this fork), the script also writes the inputs of the side step described [below](#put-relative-groups-on-parental-sides-before-phasing):
+- Relatives.allgroups.group : every group of close relatives, closest group first. Format: target G1=id;id G2=id G3=id ...
+- Relatives.pairs.tsv : every pair of 2nd- to 4th-degree relatives, in both orders. Format: target relative degree, with a header.
+- benchmark/Relatives.allgroups.benchmark.side : as `Relatives.benchmark.side`, for the groups of `Relatives.allgroups.group`, keeping children with two groups on one side.
+
 
 ---
 
@@ -112,3 +117,24 @@ done
 
 
 
+---
+
+
+### Put relative groups on parental sides before phasing
+
+THORIN's scaffold takes one relative group per parent, so G1 and G2 are taken to be on opposite sides. Two groups that are not related to each other can still be on the same side, for example the mother's maternal and paternal relatives, and a target with three or more groups keeps only its closest relative. The script `pipeline/step1_surrogate_parents/step3_assign_sides.sh` puts every group on a parental side before phasing and merges the groups on each side, so that the scaffold gets at most two groups, each holding all the relatives on one side.
+
+It uses three kinds of evidence, all available before phasing:
+- IBD overlap. THORIN `--ibd-groups` maps the segments that each group shares with each haplotype of the target. Groups on opposite sides share different haplotypes, so where both share they overlap by chance. Two unrelated groups on the same side share the same haplotype, which at each position comes from one grandparent, so they hardly overlap.
+- chrX, for men. A group that shares a long chrX segment is on the mother's side.
+- mtDNA, when calls are available. An identical or nearly identical mtDNA points to the mother's side.
+
+`src/assign_sides.R` scores every assignment of a target's groups to the two sides, with the evidence calibrated on the benchmark children (each scored with tables that leave it out). When the best split is confident it merges the groups accordingly; otherwise it drops the least certain group and scores the rest again. Its report, `data/sides/sides.benchmark.txt`, gives the accuracy on the benchmark children.
+
+The step then writes the merged groups as `data/Relatives.group`, `data/Relatives.male_targets.group`, `data/benchmark/Relatives.benchmark.group` and `data/benchmark/Relatives.benchmark.side`, so the next steps use them without change, and it keeps the files written by the clustering in `data/before_sides/`. Run it after the unrelated panel above. THORIN must be this fork's build (`make` or `build_conda.sh`): the static binary `bin/thorin_v1.3_static` has no `--ibd-groups` option.
+
+<div class="code-example" markdown="1">
+```bash
+bash step3_assign_sides.sh
+```
+</div>

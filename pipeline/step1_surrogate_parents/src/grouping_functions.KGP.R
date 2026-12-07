@@ -2,7 +2,7 @@
 
 
 
-grouping_ped<-function(t, ped=data.frame()){
+grouping_ped<-function(t, ped=data.frame(), mz=NULL){ # mz: passed by grouping.R since the MZ update; not used here
         sex_target=sex$sex[sex$ID1==t]
         # 1.1 Grouping of first-degree relatives (parents, siblings)
         # 1.1.1 Identify parents (PO)
@@ -65,7 +65,11 @@ grouping_sibs<-function(s, d_sibs=data.frame()){
 
 
 
-grouping_rel<-function(t, out=data.frame(), full_relatives=d){
+# keep_all_groups=FALSE: original behaviour (at most two groups; with three or more, only the closest relative is kept).
+# keep_all_groups=TRUE: every cluster of mutually related relatives is returned as its own group, G1..Gk, ordered by
+# the kinship of its closest member with the target. Use it to assign each group to a parental side before phasing
+# (pipeline step1_surrogate_parents/step3_assign_sides), which then merges the groups into at most two.
+grouping_rel<-function(t, out=data.frame(), full_relatives=d, keep_all_groups=FALSE){
 
         print(t)
                 # 1.2 Grouping of second- and third-degree relatives
@@ -104,6 +108,17 @@ grouping_rel<-function(t, out=data.frame(), full_relatives=d){
 
                 m<-as.matrix(d_pairs); g<-simplify(graph_(m, from_edgelist(), directed = FALSE));
                 dg <- decompose.graph(g)
+
+                if (keep_all_groups){
+                        if (length(dg)==0) return(out)
+                        r2<-rbind(rel[rel$ID1==t,], rel[rel$ID2==t,])
+                        r2$relative<-ifelse(r2$ID1==t, r2$ID2, r2$ID1)
+                        groups<-lapply(dg, function(x) vertex_attr(x)$name)
+                        closest<-sapply(groups, function(members) max(r2$Kinship[r2$relative %in% members]))
+                        groups<-groups[order(-closest)]
+                        tokens<-paste0('G', seq_along(groups), '=', sapply(groups, paste0, collapse=';'))
+                        return(data.frame(target=t, groups=paste0(tokens, collapse='\t'), n_groups=length(groups)))
+                }
 
                 p='T'
                 if (length(dg)==0){p='F'}
@@ -149,6 +164,23 @@ grouping_rel<-function(t, out=data.frame(), full_relatives=d){
 
 
 
+
+# Side of every relative in every group (any number of groups), from the genotyped parents of a benchmark child.
+# groups_row: the child's tokens from the all-groups file, e.g. c("G1=a;b", "G2=c", "G3=d").
+get_side_k<-function(t, groups_row){
+        father<-ped$V2[ped$V1==t]
+        mother<-ped$V3[ped$V1==t]
+        tmp<-data.frame()
+        for (token in groups_row[groups_row!="" & !is.na(groups_row)]){
+                group<-sub('=.*$', '', token)
+                for (r in unlist(strsplit(sub('^[^=]*=', '', token), ';'))){
+                        relatives<-unique(c(as.character(d$ID2[d$ID1==r]),as.character(d$ID1[d$ID2==r])))
+                        if (!is.na(mother) && mother %in% relatives){tmp<-rbind(tmp, data.frame(target=t, relative=r, group=group, side='maternal'))}
+                        if (!is.na(father) && father %in% relatives){tmp<-rbind(tmp, data.frame(target=t, relative=r, group=group, side='paternal'))}
+                }
+        }
+        return(tmp)
+}
 
 get_side<-function(t){
         sub<-rel[rel$V1==t,]
